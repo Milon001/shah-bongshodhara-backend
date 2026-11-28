@@ -4,6 +4,7 @@ const express = require('express');
 const cors = require('cors');
 const admin = require('firebase-admin');
 const { verifyFamily, pickSuperAdmins } = require('./verify');
+const { handleJoinFamilyMember, handleVerifyAnyTwoAncestors } = require('./familyJoinAndVerify');
 
 const SUPER_ADMIN_EMAIL = 'mdmorshalinshah@gmail.com';
 
@@ -70,7 +71,7 @@ app.get('/getSuperAdmins', async (req, res) => {
     console.error('getSuperAdmins error:', err);
     return res.status(500).json({
       ok: false,
-      message: 'সুপার অ্যাডমিনদের তথ্য লোড করা যায়নি।'
+      message: 'সুপার অ্যাডমিনদের তথ্য লোড করা যায়নি।'
     });
   }
 });
@@ -93,7 +94,7 @@ app.post('/verifyAndRegister', async (req, res) => {
       return res.status(429).json({
         ok: false,
         code: 'RATE_LIMITED',
-        message: 'অনেকবার ভুল চেষ্টা করা হয়েছে। অনুগ্রহ করে ১৫ মিনিট পর আবার চেষ্টা করুন।'
+        message: 'অনেকবার ভুল চেষ্টা করা হয়েছে। অনুগ্রহ করে ১৫ মিনিট পর আবার চেষ্টা করুন।'
       });
     }
 
@@ -101,7 +102,7 @@ app.post('/verifyAndRegister', async (req, res) => {
       return res.status(400).json({ ok: false, message: 'সঠিক জিমেইল ঠিকানা দিন।' });
     }
     if (!password || String(password).length < 6) {
-      return res.status(400).json({ ok: false, message: 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' });
+      return res.status(400).json({ ok: false, message: 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' });
     }
 
     const membersSnap = await db.collection('members').get();
@@ -132,7 +133,7 @@ app.post('/verifyAndRegister', async (req, res) => {
         return res.status(409).json({
           ok: false,
           code: 'EMAIL_EXISTS',
-          message: 'এই জিমেইল দিয়ে আগেই অ্যাকাউন্ট তৈরি করা আছে। অনুগ্রহ করে লগইন করুন।'
+          message: 'এই জিমেইল দিয়ে আগেই অ্যাকাউন্ট তৈরি করা আছে। অনুগ্রহ করে লগইন করুন।'
         });
       }
       throw authErr;
@@ -151,15 +152,55 @@ app.post('/verifyAndRegister', async (req, res) => {
 
     return res.status(201).json({
       ok: true,
-      message: 'পরিচয় যাচাই ও রেজিস্ট্রেশন সফল হয়েছে!'
+      message: 'পরিচয় যাচাই ও রেজিস্ট্রেশন সফল হয়েছে!'
     });
   } catch (err) {
     console.error('verifyAndRegister error:', err);
     return res.status(500).json({
       ok: false,
-      message: 'সার্ভারে সাময়িক সমস্যা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
+      message: 'সার্ভারে সাময়িক সমস্যা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
     });
   }
+});
+
+// Join Family Member (Scan / Manual + Father/Mother & Grandfather/Grandmother + Child Order)
+app.post('/api/join-family', async (req, res) => {
+  const ip = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+  const rateKey = `join_${ip}`;
+  if (await checkRateLimit(rateKey, false)) {
+    return res.status(429).json({
+      success: false,
+      message: 'অনেকবার চেষ্টা করা হয়েছে। অনুগ্রহ করে ১৫ মিনিট পর আবার চেষ্টা করুন।'
+    });
+  }
+  const origStatus = res.status.bind(res);
+  res.status = (code) => {
+    if (code === 400 || code === 403 || code === 404) {
+      checkRateLimit(rateKey, true).catch(() => {});
+    }
+    return origStatus(code);
+  };
+  return handleJoinFamilyMember(req, res);
+});
+
+// Verify Any Two Ancestors (Father, Mother, Grandfather, Grandmother) Before Registration/Update
+app.post('/api/verify-two-ancestors', async (req, res) => {
+  const ip = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+  const rateKey = `anc2_${ip}`;
+  if (await checkRateLimit(rateKey, false)) {
+    return res.status(429).json({
+      success: false,
+      message: 'অনেকবার ভুল চেষ্টা করা হয়েছে। অনুগ্রহ করে ১৫ মিনিট পর আবার চেষ্টা করুন।'
+    });
+  }
+  const origStatus = res.status.bind(res);
+  res.status = (code) => {
+    if (code === 400 || code === 403 || code === 404) {
+      checkRateLimit(rateKey, true).catch(() => {});
+    }
+    return origStatus(code);
+  };
+  return handleVerifyAnyTwoAncestors(req, res);
 });
 
 const PORT = process.env.PORT || 3000;
